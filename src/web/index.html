@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeRoadAI</title>
+<style>
+:root{--bg:#0b1017;--panel:#131b26;--line:#233042;--text:#eef3f9;--dim:#8a9bb0;--c:#5b6b80;
+  --low:#2fd08a;--med:#ffab2e;--high:#ff4b55}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI",system-ui,sans-serif;min-height:100vh}
+body[data-state=LOW]{--c:var(--low)} body[data-state=MEDIUM]{--c:var(--med)} body[data-state=HIGH]{--c:var(--high)}
+header{display:flex;align-items:center;gap:24px;padding:16px 28px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.logo{font-size:20px;font-weight:700;margin-right:auto}.logo span{color:var(--low)}
+button,input{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 18px}
+button{cursor:pointer}button:hover{border-color:var(--dim)}button:focus-visible,input:focus-visible{outline:2px solid var(--low)}
+nav button{background:none;border-color:transparent;color:var(--dim)}
+nav button.on{background:var(--panel);color:var(--text);border-color:var(--line)}
+main{max-width:1200px;margin:auto;padding:24px}
+.hidden{display:none!important}
+.drive{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px}
+@media(max-width:850px){.drive{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+.hero{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;min-height:460px;
+  border:2px solid var(--c);background:radial-gradient(circle at 50% 42%,color-mix(in srgb,var(--c) 28%,var(--panel)),var(--panel) 70%);transition:border-color .2s}
+body[data-state=HIGH] .hero{animation:flash .5s steps(1) infinite}
+@keyframes flash{50%{background:#7d0f17}}
+.ring{width:250px;height:250px;border-radius:50%;border:14px solid var(--c);display:flex;align-items:center;justify-content:center;
+  box-shadow:0 0 60px color-mix(in srgb,var(--c) 55%,transparent)}
+.word{font-size:50px;font-weight:800;text-align:center;line-height:1.1}
+.hint{color:var(--dim)}.hero .hint{text-align:center}
+.side{display:flex;flex-direction:column;gap:16px}
+.controls{display:flex;gap:10px;flex-wrap:wrap}.controls input{flex:1;min-width:0}
+.primary{background:var(--low);border-color:var(--low);color:#04200f;font-weight:700}
+.primary.stop{background:var(--high);border-color:var(--high);color:#fff}
+h2{font-size:13px;color:var(--dim);font-weight:600;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.tag{font-weight:700}.LOW{color:var(--low)}.MEDIUM{color:var(--med)}.HIGH{color:var(--high)}
+#video{width:100%;border-radius:12px;margin-top:12px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.stats b{display:block;font-size:34px}
+#chart{display:flex;align-items:flex-end;gap:4px;height:110px}
+#chart i{flex:1;max-width:28px;border-radius:4px 4px 0 0;background:var(--med)}#chart i.h{background:var(--high)}
+.filters{display:flex;gap:8px;margin:20px 0;flex-wrap:wrap}.filters .on{border-color:var(--text)}
+#clear{margin-left:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+.event{padding:0;overflow:hidden}.event img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block}
+.event div{padding:14px}
+@media(prefers-reduced-motion:reduce){body[data-state=HIGH] .hero{animation:none;background:#7d0f17}}
+</style>
+</head>
+<body data-state="IDLE">
+<header>
+  <div class="logo">SafeRoad<span>AI</span></div>
+  <nav><button id="tab-drive" class="on">Drive</button> <button id="tab-history">History</button></nav>
+</header>
+<main>
+  <section id="drive" class="drive">
+    <div class="card hero" aria-live="assertive">
+      <div class="ring"><div class="word" id="word">Ready</div></div>
+      <div class="hint" id="hint">Press Start while parked.</div>
+    </div>
+    <div class="side">
+      <div class="card">
+        <h2>Source: camera number or video path</h2>
+        <div class="controls">
+          <input id="source" placeholder="Empty = road.mp4, 0 = camera">
+          <button id="start" class="primary">Start</button>
+        </div>
+      </div>
+      <div class="card"><h2>Nearby objects</h2><div id="objects"></div></div>
+      <div class="card">
+        <button id="cam">Show camera (passenger only)</button>
+        <img id="video" class="hidden" alt="Live camera with detections">
+      </div>
+    </div>
+  </section>
+  <section id="history" class="hidden">
+    <div class="stats">
+      <div class="card">All alerts<b id="n-all">0</b></div>
+      <div class="card HIGH">High<b id="n-high">0</b></div>
+      <div class="card MEDIUM">Medium<b id="n-med">0</b></div>
+    </div>
+    <div class="card"><h2>Last 40 alerts, taller means closer</h2><div id="chart"></div></div>
+    <div class="filters">
+      <button data-f="" class="on">All</button><button data-f="HIGH">High</button><button data-f="MEDIUM">Medium</button>
+      <button id="clear">Delete history</button>
+    </div>
+    <div class="grid" id="events"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const TEXT = {
+  IDLE:["Ready","Press Start while parked."], STARTING:["Starting","Loading the model..."],
+  LOW:["OK","No risk detected. Keep watching the road."], MEDIUM:["Caution","Something is getting close."],
+  HIGH:["BRAKE","High risk ahead."], OFF:["System off","No protection. Stop safely before checking."],
+  ENDED:["Finished","The video has ended."]
+};
+let state = "IDLE", running = false, audio, beeper, fails = 0, filter = "", events = [];
+
+function tone(freq, length, volume, delay = 0) {
+  if (!audio) return;
+  const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + delay;
+  o.frequency.value = freq;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(volume, t + .01);
+  g.gain.setValueAtTime(volume, t + length - .02);
+  g.gain.linearRampToValueAtTime(0, t + length);
+  o.connect(g).connect(audio.destination);
+  o.start(t); o.stop(t + length);
+}
+let lastSoft = 0;
+function setState(next, error) {
+  $("hint").textContent = error || TEXT[next][1];
+  if (next === state) return;
+  clearInterval(beeper);
+  if (next === "HIGH") { const f = () => tone(1500, .15, .8); f(); beeper = setInterval(f, 230); }
+  if (next === "OFF") { const f = () => { tone(400, .3, .6); tone(250, .3, .6, .3); }; f(); beeper = setInterval(f, 1600); }
+  if (next === "MEDIUM" && state === "LOW" && Date.now() - lastSoft > 5000) { tone(700, .2, .3); lastSoft = Date.now(); }
+  state = next;
+  document.body.dataset.state = next;
+  $("word").textContent = TEXT[next][0];
+}
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function showObjects(list) {
+  $("objects").replaceChildren(...(list.length ? list.map(o => {
+    const row = el("div", undefined, "row");
+    row.append(el("span", `${o.name} #${o.id}`), el("span", `${o.distance} m` + (o.ttc === null ? "" : ` · TTC ${o.ttc} s`)),
+               el("span", o.risk.toLowerCase(), "tag " + o.risk));
+    return row;
+  }) : [el("div", "Nothing detected.", "row hint")]));
+}
+async function api(path, body) {
+  const options = {signal: AbortSignal.timeout(path === "/api/status" ? 800 : 5000)};
+  if (body) Object.assign(options, {method:"POST", headers:{"X-SafeRoad":"1"}, body:JSON.stringify(body)});
+  const r = await fetch(path, options);
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+function setRunning(on) {
+  running = on;
+  $("start").textContent = on ? "Stop" : "Start";
+  $("start").classList.toggle("stop", on);
+  $("source").disabled = on;
+  $("tab-history").disabled = on;
+  $("tab-history").title = on ? "Press Stop to see history" : "";
+}
+function hideCamera() {
+  $("video").classList.add("hidden"); $("video").removeAttribute("src");
+  $("cam").textContent = "Show camera (passenger only)";
+}
+async function poll() {
+  if (running) {
+    try {
+      const s = await api("/api/status");
+      if (running) { fails = 0; setState(s.state, s.error); showObjects(s.objects); }
+    } catch { if (running && ++fails >= 2) { setState("OFF", "Lost contact with the app."); showObjects([]); } }
+  }
+  setTimeout(poll, 100);
+}
+$("start").onclick = async () => {
+  audio ??= new AudioContext(); audio.resume();
+  try {
+    if (running) {
+      await api("/api/stop", {});
+      setRunning(false); hideCamera(); setState("IDLE"); showObjects([]);
+    } else {
+      await api("/api/start", {source: $("source").value});
+      fails = 0; setRunning(true); setState("STARTING");
+    }
+  } catch { setState("OFF", "The app is not answering. Check the terminal."); }
+};
+$("cam").onclick = () => {
+  if (!$("video").classList.contains("hidden")) return hideCamera();
+  if (!running) { $("hint").textContent = "Press Start first, then show the camera."; return; }
+  $("video").src = "/video?" + Date.now(); $("video").classList.remove("hidden");
+  $("cam").textContent = "Hide camera";
+};
+function render() {
+  $("n-all").textContent = events.length;
+  $("n-high").textContent = events.filter(e => e.level === "HIGH").length;
+  $("n-med").textContent = events.filter(e => e.level === "MEDIUM").length;
+  $("chart").replaceChildren(...events.slice(0, 40).reverse().map(e => {
+    const bar = el("i", undefined, e.level === "HIGH" ? "h" : "");
+    bar.style.height = Math.max(8, 100 - (e.distance ?? 20) * 4) + "%";
+    bar.title = `${e.level.toLowerCase()} · ${e.distance ?? "?"} m`;
+    return bar;
+  }));
+  const shown = events.filter(e => !filter || e.level === filter);
+  $("events").replaceChildren(...(shown.length ? shown.map(e => {
+    const card = el("article", undefined, "card event"), img = el("img"), info = el("div");
+    img.src = `/snapshot/${e.id}.jpg`; img.alt = "Snapshot of the alert"; img.loading = "lazy";
+    info.append(el("strong", `${e.level.toLowerCase()} risk · ${e.object ?? "unknown"}`, e.level),
+      el("p", new Date(e.when).toLocaleString()),
+      el("p", `Closest ${e.distance ?? "?"} m · TTC ${e.ttc ?? "–"} s · lasted ${e.duration} s`, "hint"));
+    card.append(img, info);
+    return card;
+  }) : [el("p", "No alerts to show yet.", "hint")]));
+}
+async function show(tab) {
+  for (const name of ["drive", "history"]) {
+    $(name).classList.toggle("hidden", name !== tab);
+    $("tab-" + name).classList.toggle("on", name === tab);
+  }
+  if (tab === "history") { hideCamera(); events = await api("/api/history"); render(); }
+}
+$("tab-drive").onclick = () => show("drive");
+$("tab-history").onclick = () => show("history");
+document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => {
+  filter = b.dataset.f;
+  document.querySelectorAll("[data-f]").forEach(x => x.classList.toggle("on", x === b));
+  render();
+});
+$("clear").onclick = async () => {
+  if (confirm("Delete all saved alerts and snapshots?")) { await api("/api/clear", {}); events = []; render(); }
+};
+showObjects([]);
+// If the page was reloaded during a run, reconnect (click once to enable sound)
+api("/api/status").then(s => { if (s.state !== "IDLE") { setRunning(true); setState(s.state, s.error); } });
+document.addEventListener("click", () => { audio ??= new AudioContext(); audio.resume(); });
+poll();
+</script>
+</body>
+</html>
