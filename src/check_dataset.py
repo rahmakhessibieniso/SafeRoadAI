@@ -2,7 +2,10 @@
 import pandas as pd
 
 # Charger le dataset
-df = pd.read_csv("../datasets/bdd100k/mot_labels.csv")
+df = pd.read_csv(
+    "datasets/bdd100k/mot_labels.csv",
+    low_memory=False
+)
 
 # Afficher les premières lignes
 print("Premières lignes :")
