@@ -10,10 +10,28 @@ Run from the project root:
 
 from collections import defaultdict, deque
 from pathlib import Path
+import os
+import time
 
 import cv2
 import numpy as np
+import torch
 from ultralytics import YOLO
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
+
+cpu_count = os.cpu_count() or 1
+torch.set_num_threads(max(1, min(8, cpu_count)))
+
+try:
+    INFERENCE_SIZE = int(os.getenv("SAFERoad_INFERENCE_SIZE", "320"))
+except ValueError:
+    INFERENCE_SIZE = 320
+if INFERENCE_SIZE not in (320, 480, 640):
+    INFERENCE_SIZE = 320
 
 # --------------------------------------------------------------------------
 # Paths (independent of where the script is launched from)
@@ -102,6 +120,7 @@ def draw_label(frame, text, x, y, color):
 # --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
+@torch.inference_mode()
 def main():
     if not VIDEO_PATH.exists():
         raise FileNotFoundError(f"Video not found: {VIDEO_PATH}")
@@ -132,13 +151,18 @@ def main():
         tracker="bytetrack.yaml",
         classes=CLASSES,
         conf=CONF,
+        imgsz=INFERENCE_SIZE,
         stream=True,
         persist=True,
         verbose=False,
     )
 
+    processing_start = time.perf_counter()
+    inference_frames = 0
+
     for frame_idx, result in enumerate(results):
-        frame = result.orig_img.copy()
+        inference_frames += 1
+        frame = result.orig_img
         t = frame_idx / fps
         frame_risk = "LOW"
 
@@ -149,11 +173,14 @@ def main():
 
         boxes = result.boxes
         if boxes is not None and boxes.id is not None:
-            xyxy = boxes.xyxy.cpu().numpy()
-            ids = boxes.id.cpu().numpy().astype(int)
-            clss = boxes.cls.cpu().numpy().astype(int)
+            xyxy = boxes.xyxy.tolist()
+            ids = boxes.id.tolist()
+            clss = boxes.cls.tolist()
 
-            for (x1, y1, x2, y2), track_id, cls_id in zip(xyxy, ids, clss):
+            for (x1, y1, x2, y2), track_id_value, cls_id_value in zip(xyxy, ids, clss):
+                track_id = int(track_id_value)
+                cls_id = int(cls_id_value)
+
                 # Distance (smoothed per track)
                 raw = estimate_distance(y2 - y1, cls_id, focal_px)
                 prev = smoothed_dist.get(track_id, raw)
@@ -201,6 +228,18 @@ def main():
 
     writer.release()
     cv2.destroyAllWindows()
+
+    processing_s = time.perf_counter() - processing_start
+    end_to_end_fps = inference_frames / processing_s if processing_s > 0 else 0.0
+    print(f"\n===== PERFORMANCE =====")
+    print(f"Inference size: {INFERENCE_SIZE}px")
+    print(f"Processed frames: {inference_frames}")
+    print(f"End-to-end FPS: {end_to_end_fps:.1f}")
+    print(f"Total processing time: {processing_s:.2f} s")
+    if psutil is not None:
+        process = psutil.Process()
+        print(f"CPU usage: {psutil.cpu_percent(interval=None):.1f}%")
+        print(f"RAM usage: {process.memory_info().rss / (1024 * 1024):.0f} MB")
 
     total = sum(frame_counts.values()) or 1
     print("\n===== RISK SUMMARY =====")
